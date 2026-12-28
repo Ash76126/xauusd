@@ -1,0 +1,30 @@
+name: Update paper account
+on:
+  push:
+    paths: [.github/workflows/update.yml]
+  schedule:
+    - cron: "12 * * * 0-5"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: paper-account
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read new quotes and update the account
+        run: |
+          [ -f candles.csv ] || unzip -n gold-silver-paper.zip candles.csv account.json history.json chart.json
+          python3 paper.py --folder .
+          git config user.name paper-account
+          git config user.email actions@users.noreply.github.com
+          git add *.csv *.json
+          git diff --cached --quiet || (git commit -qm "Update paper account" && git push -q)
+      - name: Refresh the website
+        run: gh api -X POST repos/$GITHUB_REPOSITORY/pages/builds || true
+        env:
+          GH_TOKEN: ${{ github.token }}
