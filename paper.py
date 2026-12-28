@@ -4,11 +4,14 @@ The rule, the same for both metals: trade only in the direction of GOLD's daily 
 At every candle close, if price is within 1.5 ATR of the highest high of the last N candles, a buy stop waits at that
 high until the next candle closes (mirrored for sells). No order when ADX14 is already above 35: a move that has run far
 rarely has a good start left. Tight stop, target 5 times the risk, one trade per metal.
-  Gold    1-hour candles, N = 120, stop 1.5 x ATR14, 3% of equity at risk
-  Silver  4-hour candles, N = 40,  stop 1.0 x ATR14, 1.5% of equity at risk
+  Gold    1-hour candles, N = 120, stop 1.5 x ATR14
+  Silver  4-hour candles, N = 40,  stop 1.0 x ATR14
+Size: the lots follow the balance, so that a stop costs 3% of equity on gold, 1.5% on silver and half of that on crash sells.
+0.01 lot is 1 oz of gold or 50 oz of silver. With LOTS = 0.1, for example, every trade has that size instead, and no order goes in
+if its stop would cost more than the daily loss limit.
 Crash switch: the trend rule is too slow for a sudden fall. While gold's daily trend is still up, sells at the low are allowed
 too once at least 4 of 5 metals AND 4 of 5 stock markets fall together (EMA5 under EMA20 at the daily close, 22:00 UTC). It stays
-on for 10 daily closes (two weeks). Same entry and stop, half the risk, no target: the stop trails 3 x ATR14 of the 4-hour candles.
+on for 10 daily closes (two weeks). Same entry and stop, no target: the stop trails 3 x ATR14 of the 4-hour candles.
 When the day's loss reaches 6%, everything closes and nothing new opens until the next server day (17:00 New York).
 """
 from collections import deque
@@ -20,6 +23,7 @@ NY = ZoneInfo("America/New_York")
 SPEC = {"XAUUSD": dict(oz=100, digits=2, fee=.035), "XAGUSD": dict(oz=5000, digits=3, fee=.0007)}   # fee: per oz and side, $7 a lot in all
 RULE = {"XAUUSD": dict(name="Gold breakout", hours=1, n=120, stop=1.5, risk=3.0),
         "XAGUSD": dict(name="Silver breakout", hours=4, n=40, stop=1.0, risk=1.5)}
+CASH, LOTS = 3600.0, None                                            # opening balance; lots per trade (None: they follow the balance)
 NEAR, REWARD, CAP, LEVERAGE, STEP, MOST = 1.5, 5.0, 6.0, 100, .01, 3.0
 SLIP = .00005                                                        # slippage on stop orders and stops: 0.5 basis points
 FAST, SLOW, ATR_N, MARKUP, ADX_MAX = 20, 50, 14, 2.5, 35
@@ -123,7 +127,7 @@ class Candles:
 
 
 class Account:
-    def __init__(self, cash=2000.0, start=None, exact=False):
+    def __init__(self, cash=CASH, start=None, exact=False):
         self.begin = self.balance = self.day_start = cash
         self.start, self.exact = start, exact
         self.c = {s: Candles(s) for s in SPEC}
@@ -168,6 +172,22 @@ class Account:
                      if on else "Crash switch OFF")
 
     # ---- candles and waiting orders
+    def size(self, s, level, stop, trail=None):
+        """Lots of an order at the present equity, or 0 and the reason why there is none."""
+        r, x, eq = RULE[s], SPEC[s], self.equity()
+        per_oz = abs(level - stop) + 2 * SLIP * level + 2 * x["fee"]
+        lots = eq * r["risk"] * (PART if trail else 1) / 100 / per_oz / x["oz"]
+        if self.exact:
+            return lots, ""
+        unit, most = LOTS or STEP, CAP if LOTS else MOST
+        lots, least = LOTS or round(int(lots / STEP + 1e-9) * STEP, 2), per_oz * x["oz"] * unit
+        if lots <= unit and lots * per_oz * x["oz"] < least + 1e-6 and least > eq * most / 100:
+            return 0, f"{unit:.2f} lot would risk {least:,.0f} USD, more than {most:g}% of the account"
+        lots = max(lots, STEP)                                       # MT5's smallest lot, as long as it stays under MOST
+        if lots * x["oz"] * level / LEVERAGE > eq - self.margin():
+            return 0, "not enough free margin"
+        return lots, ""
+
     def advance(self, hr, act=True):
         """Close every candle that has ended by this hour; gold first, because silver needs gold's trend."""
         while True:
@@ -200,22 +220,13 @@ class Account:
         r, x = RULE[s], SPEC[s]
         level, stop = self.px(s, z["level"]), self.px(s, z["stop"])
         per_oz = abs(level - stop) + 2 * SLIP * level + 2 * x["fee"]
-        eq = self.equity()
-        lots = eq * r["risk"] * (PART if z.get("trail") else 1) / 100 / per_oz / x["oz"]
-        if not self.exact:
-            lots, least = round(int(lots / STEP + 1e-9) * STEP, 2), per_oz * x["oz"] * STEP
-            if lots < STEP and least > eq * MOST / 100:
-                if not told:
-                    self.say(end, f"{name}: no order, 0.01 lot would risk {least:.0f} USD, more than {MOST:g}%")
-                self.told.append(s)
-                return
-            lots = max(lots, STEP)                                   # MT5's smallest lot, as long as it stays under MOST
-            if lots * x["oz"] * level / LEVERAGE > eq - self.margin():
-                if not told:
-                    self.say(end, f"{name}: no order, not enough free margin")
-                self.told.append(s)
-                return
         side, trail = z["side"], z.get("trail")
+        lots, why = self.size(s, level, stop, trail)
+        if why:
+            if not told:
+                self.say(end, f"{name}: no order, {why}")
+            self.told.append(s)
+            return
         self.orders[s] = dict(symbol=s, side=side, lots=lots, level=level, stop=stop, until=(end + r["hours"]) * 60, trail=trail,
                               target=None if trail else self.px(s, level * (1 + side * SLIP) + side * REWARD * per_oz))
         if not old or old["side"] != side or old["level"] != level:
@@ -352,7 +363,7 @@ import urllib.parse
 import urllib.request
 
 START = "2026-12-27T22:00"                                           # server day of Monday 28 Dec 2026 (17:00 New York on Sunday)
-RUNS, RUN_MINUTE = (1, 5, 9, 13, 17, 22), 7                          # UTC hours of the scheduled runs, Monday to Friday
+RUNS, RUN_MINUTE = tuple(range(23)), 7                               # UTC hours of the scheduled runs, Monday to Friday
 UA = {"User-Agent": "paper-trader/1.0"}
 
 
@@ -575,6 +586,8 @@ def restore(tape, account, history):
             e.c[s].add(hr, *x)
     e.advance(max(tape) + 1, act=False)
     z = account.get("state")
+    if not z:
+        e.say(e.start, opening(e.begin))
     if z:
         for k in KEYS:
             setattr(e, k, z.get(k, getattr(e, k)))
@@ -588,6 +601,35 @@ def restore(tape, account, history):
         if abs(owed - e.balance) > .011:
             raise ValueError(f"the saved trades add up to {owed:.2f}, the saved balance is {e.balance:.2f}")
     return e
+
+
+def opening(begin):
+    return f"Paper account opened with {begin:,.0f} USD" + (f". Every trade is {LOTS:.2f} lot" if LOTS else "")
+
+
+def changed(tape, account, history):
+    """Was the opening balance changed? Before the first trade only the money changes. After it the account begins again on its first day
+    and every quote since then is read again."""
+    if not account or account["account"]["start"] == CASH:
+        return ""
+    z, notes = account.get("state"), history["journal"]
+    if z and not history["deals"] and not z["pos"] and not any("no order" in q["x"] for q in notes):
+        z["balance"] = z["day_start"] = CASH
+        e, orders = Account(), {}
+        for s, o in z["orders"].items():                             # a waiting order gets the size that fits the new balance
+            o["lots"] = e.size(s, o["level"], o["stop"], o.get("trail"))[0]
+            if o["lots"]:
+                orders[s] = o
+        z["orders"] = orders
+        history["equity"] = pack([(h, CASH) for h, _ in unpack(history["equity"])])
+        first = hour_of(START)
+        history["journal"] = [dict(h=first, t=stamp(first), x=opening(CASH))]
+        print(f"NEW BALANCE {CASH:,.0f} USD, no trade so far")
+        return "money"
+    for h in [h for h in tape if h >= hour_of(START)]:
+        del tape[h]
+    print(f"NEW START with {CASH:,.0f} USD on {START[:10]}")
+    return "all"
 
 
 def figures(deals, curve, begin):
@@ -665,7 +707,7 @@ def documents(e, tape, now, status, hourly):
                    next=next_run(now, hourly), status=status, started=stamp(e.start + 1),
                    account=dict(start=e.begin, balance=round(e.balance, 2), equity=round(equity, 2), floating=round(equity - e.balance, 2),
                                 margin=round(margin, 2), free=round(equity - margin, 2), level=round(100 * equity / margin, 1) if margin else None,
-                                leverage=LEVERAGE, cap=CAP, reward=REWARD, risk={s: r["risk"] for s, r in RULE.items()}, day_start=round(base, 2),
+                                leverage=LEVERAGE, cap=CAP, reward=REWARD, lots=LOTS, day_start=round(base, 2),
                                 day_result=round(equity - base, 2), halted=e.halted and begun, trend="up" if side > 0 else "down" if side < 0 else "flat",
                                 ema20=round(gold.fast.value, 2), ema50=round(gold.slow.value, 2)),
                    quotes=quotes, watch=watch,
@@ -738,18 +780,23 @@ def run_folder(folder, now=None, **kw):
     now = now or int(time.time())
     path = lambda n: os.path.join(folder, n)
     load = lambda n: json.load(open(path(n), encoding="utf-8")) if os.path.exists(path(n)) else {}
-    tape = read_tape(path("tape.csv"), read_tape(path("candles.csv")))
+    tape = read_tape(path("candles.csv"))
+    stored = max(tape, default=0)
+    read_tape(path("tape.csv"), tape)
     account, history = load("account.json"), load("history.json")
     if not tape or (account and not history):
         raise ValueError("candles.csv or history.json is missing")
+    again = changed(tape, account, history)
+    if again == "all":
+        account, history = {}, {}
     a, h, c, new, push = advance_account(tape, account, history, now, True, keep=path("hours.tmp"), **kw)
     if os.path.exists(path("hours.tmp")):
         os.remove(path("hours.tmp"))
-    if not new and a["seen"] == account.get("seen") and a["status"] == account.get("status"):
+    if not again and not new and a["seen"] == account.get("seen") and a["status"] == account.get("status"):
         print("Nothing new, nothing written.")
         return
-    with open(path("tape.csv"), "a", newline="") as f:
-        for hr in sorted(new):
+    with open(path("tape.csv"), "w" if again == "all" else "a", newline="") as f:
+        for hr in sorted(h for h in tape if h > stored) if again == "all" else sorted(new):
             for s in tape[hr]:
                 f.write(f"{s},{pack([(hr, *tape[hr][s])]).replace(' ', ',')}\n")
     for name, data in (("history.json", h), ("chart.json", c), ("account.json", a)):
@@ -792,11 +839,14 @@ def run_documents(history_file, saved, out, now=None, **kw):
                 for hr, *v in unpack(data.get(s, "")):
                     tape.setdefault(hr, {})[s] = tuple(v)
     account, history = docs["account"][0], docs["history"][0]
+    again = changed(tape, account, history)
+    if again == "all":
+        account, history = {}, {}
     if not account.get("state") and history.get("trades"):
         raise ValueError("the saved account has trades but no state")
     a, h, c, new, push = advance_account(tape, account, history, now, False, keep=os.path.join(out, "hours.tmp"), **kw)
-    write = dict(account=a, history=h, chart=c) if new or not account.get("state") else dict(account=a)
-    for month in sorted({stamp(x)[:7] for x in new}):
+    write = dict(account=a, history=h, chart=c) if new or again or not account.get("state") else dict(account=a)
+    for month in sorted({stamp(x)[:7] for x in new} | {n[5:] for n in docs if again == "all" and n.startswith("tape-")}):
         hours = [x for x in sorted(tape) if x > stored and stamp(x)[:7] == month]
         write["tape-" + month] = dict({s: pack([(x, *tape[x][s]) for x in hours if s in tape[x]]) for s in SPEC}, month=month)
     files = []
