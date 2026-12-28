@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gold silver paper account</title>
-<meta name="claude:search" content="Paper trading terminal for gold (XAUUSD) and silver (XAGUSD), laid out like a mobile trading app with Quotes, Chart, Trade, History and Report tabs. It shows a $3,600 demo account: balance, equity, margin, open positions and pending orders in real MT5 lots, closed trades, win rate, a candlestick chart with entries, stops and targets, and a 17-year backtest next to the live results. Also: demo account, trading dashboard, trade journal.">
+<meta name="claude:search" content="Paper trading terminal for gold (XAUUSD) and silver (XAGUSD), laid out like a mobile trading app with Home, Chart, Positions, History and Report tabs. It shows a $3,600 demo account: balance, equity, margin, open positions and pending orders in real MT5 lots, closed trades, win rate, a candlestick chart with entries, stops and targets, and a 17-year backtest next to the live results. Also: demo account, trading dashboard, trade journal.">
 <style>
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#000000);--panel:light-dark(#f7f7f7,#111316);--line:light-dark(#e6e6e6,#25282d);--dot:light-dark(#d6d6d6,#3a3e45);
@@ -48,6 +48,19 @@ nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;st
 .quote{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:2px 18px;align-items:end;width:100%;padding:10px 16px;text-align:left;border-bottom:1px solid var(--line)}
 .quote b{font-size:17px}.quote small{display:block;font-size:13px}.quote small:not(.up,.down){color:var(--soft)}.quote .chg{grid-column:1/-1}
 .price{font-size:19px;font-weight:500;text-align:right;line-height:1.1}.price big{font-size:29px;font-weight:600}.price sup{font-size:17px;font-weight:600;line-height:0;vertical-align:.55em}
+
+/* home */
+.card{margin:10px 16px 8px;padding:15px 16px 16px;border-radius:8px;background:var(--panel);text-align:center;line-height:1.35}
+.card:empty{display:none}.card small{display:block;font-size:15px;color:var(--soft)}.card strong{display:block;margin:3px 0 4px;font-size:25px;line-height:1.25;font-weight:500}
+.card:has(.up){background:color-mix(in srgb,var(--up) 10%,var(--panel))}.card:has(.down){background:color-mix(in srgb,var(--down) 10%,var(--panel))}
+.sec{padding:20px 16px 9px;border-bottom:1px solid var(--line);font-size:17px;line-height:1.3;font-weight:600}.sec small{display:block;margin-top:2px;font-size:14px;font-weight:400;color:var(--soft)}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 14px;align-items:start;width:100%;padding:11px 16px;text-align:left;line-height:1.4;border-bottom:1px solid var(--line)}
+.item b{display:block;font-size:17px;font-weight:600}.item small{display:block;font-size:14px;color:var(--soft)}.item small.amber{color:var(--demo)}
+.item .r{text-align:right;white-space:nowrap}.item .r strong{display:block;font-size:18px;font-weight:500}
+.track{position:relative;grid-column:1/-1;height:6px;margin:12px 5px 6px;border-radius:3px;background:var(--dot)}
+.track i{position:absolute;top:0;height:100%;border-radius:3px;background:var(--up)}.track i.down{background:var(--down)}
+.track u{position:absolute;top:50%;width:14px;height:14px;margin:-7px;border-radius:50%;background:var(--ink);border:2px solid var(--bg)}
+.item .ends{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px}
 
 /* account */
 .acct{padding:8px 16px 14px}
@@ -131,14 +144,15 @@ summary .path,summary .when,summary .away,summary .pl,.now .pl{grid-area:auto}.h
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;500;600&display=swap">
 </head>
-<body data-tab="trade">
-<claude-header><div class="ttl"><h1 id="title">Trade</h1><strong id="float"></strong></div><span class="demo">PAPER · no real money</span></claude-header>
+<body data-tab="quotes">
+<claude-header><div class="ttl"><h1 id="title">Home</h1><strong id="float"></strong></div><span class="demo">PAPER · no real money</span></claude-header>
 <p id="sync" role="status">Loading data…</p>
 <main>
-<section id="quotes" aria-label="Quotes">
-  <h2 class="bar">Market Watch <span id="qtime"></span></h2>
+<section id="quotes" aria-label="Home">
+  <div class="card" id="card"></div>
   <div id="q"></div>
-  <h2 class="bar">Trend</h2>
+  <div id="run"></div>
+  <div id="wait"></div>
   <p class="note" id="trend"></p>
 </section>
 <section id="chart" aria-label="Chart">
@@ -172,7 +186,7 @@ summary .path,summary .when,summary .away,summary .pl,.now .pl{grid-area:auto}.h
 </section>
 </main>
 <nav aria-label="Tabs">
-<button data-go="quotes"><svg viewBox="0 0 24 24"><path d="M8 19V5M4 9l4-4 4 4M16 5v14M12 15l4 4 4-4"/></svg>Quotes</button>
+<button data-go="quotes"><svg viewBox="0 0 24 24"><path d="M4 11.5L12 4.5l8 7V20h-5.5v-6h-5v6H4z"/></svg>Home</button>
 <button data-go="chart"><svg viewBox="0 0 24 24"><path d="M7 3v4M7 15v5M17 5v3M17 16v4M4.5 7h5v8h-5zM14.500 8h5v8h-5z"/></svg>Chart</button>
 <button data-go="trade"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg>Positions</button>
 <button data-go="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/></svg>History</button>
@@ -202,8 +216,8 @@ const parse=s=>(s||'').split(';').filter(Boolean).map(r=>r.split(' ').map(Number
 const line=(k,v,c='')=>T`<div><dt>${k}:</dt><i></i><dd class="${c}">${v}</dd></div>`;
 
 // ---- tabs
-const TABS={quotes:'Quotes',chart:'Chart',trade:'Trade',history:'History',report:'Report'};
-function go(k){if(!TABS[k])k='trade';document.body.dataset.tab=k;$('title').textContent=TABS[k];
+const TABS={quotes:'Home',chart:'Chart',trade:'Trade',history:'History',report:'Report'};
+function go(k){if(!TABS[k])k=innerWidth<1000?'quotes':'trade';document.body.dataset.tab=k;$('title').textContent=TABS[k];
  document.querySelectorAll('[data-go]').forEach(b=>b.dataset.go===k?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));draw();figs()}
 const route=()=>go(location.hash.slice(1));
 document.querySelector('nav').onclick=e=>{const b=e.target.closest('[data-go]');if(b){go(b.dataset.go);try{history.replaceState(null,'','#'+b.dataset.go)}catch{}}};
@@ -213,10 +227,26 @@ addEventListener('hashchange',route);
 function big(v,d){const s=num(v,d), n=s.length;return d===3?T`${s.slice(0,n-3)}<big>${s.slice(n-3,n-1)}</big><sup>${s.slice(-1)}</sup>`:T`${s.slice(0,n-2)}<big>${s.slice(-2)}</big>`}
 function quotes(){
  put('q',T`${Object.entries(A.quotes).map(([k,q])=>T`<button class="quote" data-sym="${k}"><small class="chg ${tone(q.change)}">${sgn(q.change,q.digits)} (${sgn(q.change_pct)}%)</small><span><b>${k}</b><small>${NAME[k]}</small><small>spread ${q.spread}</small></span><span class="price ${tone(q.tick??q.change)}">${big(q.bid,q.digits)}<small>L: ${num(q.low,q.digits)}</small></span><span class="price ${tone(q.tick??q.change)}">${big(q.ask,q.digits)}<small>H: ${num(q.high,q.digits)}</small></span></button>`)}`);
- $('qtime').textContent=A.live?'live '+clock(A.live):when(A.until);
+ home();
  const a=A.account;put('trend',T`Gold's daily trend is <b class="${a.trend==='up'?'up':'down'}">${a.trend==='up'?'up':'down'}</b>: EMA20 ${num(a.ema20)}, EMA50 ${num(a.ema50)}. ${A.crash&&A.crash.on?'The crash switch is on, so sells are allowed as well as buys.':'So both metals take '+(a.trend==='up'?'buy':'sell')+' trades only.'}`);
 }
-$('q').onclick=e=>{const b=e.target.closest('[data-sym]');if(b){sym=b.dataset.sym;view.end=null;picks();go('chart')}};
+$('quotes').onclick=e=>{const b=e.target.closest('[data-sym]');if(b){sym=b.dataset.sym;view.end=null;picks();go('chart')}};
+
+// ---- home: what is going on right now. It only shows the account, it decides nothing.
+const METAL={XAUUSD:'gold',XAGUSD:'silver'}, cap=t=>t[0].toUpperCase()+t.slice(1), lateNow=()=>Date.now()-new Date(A.next)>50*6e4;
+const nextAt=()=>(new Date(A.next).toDateString()===new Date().toDateString()?'':DAY[new Date(A.next).getDay()]+' ')+when(A.next).slice(-5);
+const left=w=>{const q=A.quotes[w.symbol];return Math.max(0,w.type==='buy'?w.level-q.ask:q.bid-w.level)};
+function home(){
+ const a=A.account, P=A.positions, K=A.watch, W=K.filter(w=>w.active).sort((x,y)=>left(x)/x.level-left(y)/y.level), hit=W.find(w=>w.hit), stop=P.find(p=>p.hit), check=lateNow()?'The next check is late':'Next check '+nextAt();
+ const [t,big,sub,c='']=P.length?[P.length>1?P.length+' trades are running':cap(P[0].type)+' '+METAL[P[0].symbol]+(stop?stop.hit[0]==='S/L'?': stop reached':': target reached':' is running'),sgn(a.floating)+' USD',stop?(P.length>1?cap(METAL[stop.symbol])+' '+stop.hit[0]+' reached. ':'')+check+(lateNow()?'':' books it'):'Equity '+num(a.equity)+' USD',tone(a.floating)]
+  :a.halted?['Daily loss limit reached','Stopped for today',check]:!market()?['Status','Market is closed',check]
+  :hit?[cap(kind(hit))+' '+METAL[hit.symbol],'Level reached',check+'. It books the trade if the rules still allow it.']
+  :W.length?[W.length>1?W.length+' orders are waiting':'Order is waiting',cap(kind(W[0]))+' '+METAL[W[0].symbol]+' at '+num(W[0].level,DIG[W[0].symbol]),num(left(W[0]),DIG[W[0].symbol])+' away. '+check]
+  :['Status','No trade open',check];
+ put('card',T`<small>${t}</small><strong class="${c}">${big}</strong><small>${sub}</small>`);
+ put('run',P.length?T`<h2 class="sec">Running</h2>${P.map(p=>{const d=DIG[p.symbol], at=v=>Math.max(0,Math.min(100,100*(v-p.sl)/(p.tp-p.sl))), e=at(p.open), x=at(p.price);return T`<button class="item" data-sym="${p.symbol}"><span><b>${p.symbol}</b><small>${cap(p.type)} ${num(p.volume)} lot from ${num(p.open,d)}</small></span><span class="r"><strong class="${tone(p.profit)}">${sgn(p.profit)}</strong><small>${sgn(p.profit/p.risk,1)} × risk</small></span>${p.tp==null?T`<small class="ends"><span>Trailing stop at ${num(p.sl,d)}</span></small>`:T`<span class="track"><i class="${p.profit<0?'down':''}" style="left:${Math.min(e,x).toFixed(1)}%;width:${Math.abs(x-e).toFixed(1)}%"></i><u style="left:${x.toFixed(1)}%"></u></span><small class="ends"><span>S/L ${num(p.sl,d)}</span><span>T/P ${num(p.tp,d)}</span></small>`}${p.hit?T`<small class="amber ends">${p.hit[0]} reached at ${clock(p.hit[1])}</small>`:''}</button>`})}`:T``);
+ put('wait',K.length?T`<h2 class="sec">Waiting, ${K.every(w=>w.type==='sell')?'not sold yet':K.every(w=>w.type==='buy')?'not bought yet':'not opened yet'}<small>Opens only if price reaches the level</small></h2>${K.map(w=>{const d=DIG[w.symbol];return T`<button class="item" data-sym="${w.symbol}"><span><b>${w.symbol}</b><small class="${w.hit?'amber':''}">${w.hit?'Level reached at '+clock(w.hit[1]):w.active?cap(kind(w))+' order is in, '+num(w.volume)+' lot':w.adx>=35?'No order while ADX is over 35, now '+num(w.adx,0):'No '+kind(w)+' order yet, price is too far'}</small></span><span class="r"><strong>${num(w.level,d)}</strong><small>${num(left(w),d)} away (${num(100*left(w)/w.level,1)}%)</small></span></button>`})}`:T``);
+}
 
 // ---- trade
 const row=(t,o={})=>T`<details class="deal" data-id="${t.ticket}"><summary><span><b>${t.symbol},</b> <em class="${t.type==='buy'?'up':'down'}">${t.type} ${num(t.volume)}</em></span>${o.closed?T`<span class="when">${when(t.closed)}</span>`:T`<span class="w">${when(t.time)}</span>`}<span class="path">${num(t.open,DIG[t.symbol])} → ${num(o.closed?t.close:t.price,DIG[t.symbol])}</span><span class="w">S/L ${num(t.sl,DIG[t.symbol])}</span><span class="w">Swap ${num(t.swap)}</span><span class="w">${o.closed?t.reason:t.strategy}</span><strong class="pl ${tone(o.closed?t.net:t.profit)}">${num(o.closed?t.net:t.profit)}</strong>${t.hit?T`<span class="hit">${t.hit[0]} reached at ${clock(t.hit[1])}. The next trade check books it.</span>`:''}</summary>
@@ -357,7 +387,7 @@ cv.addEventListener('wheel',e=>{e.preventDefault();if(Math.abs(e.deltaX)>Math.ab
 cv.onkeydown=e=>{const m={ArrowLeft:-3,ArrowRight:3}[e.key];if(m){const v=clampEnd((view.end??last())+m);view.end=v>=last()-.01?null:v;draw();e.preventDefault()}else if(e.key==='+'||e.key==='=')zoom(.8);else if(e.key==='-')zoom(1.25)};
 
 // ---- data
-function sync(){const s=$('sync');if(!A)return;const late=Date.now()-new Date(A.next)>50*6e4, next=(new Date(A.next).toDateString()===new Date().toDateString()?'':DAY[new Date(A.next).getDay()]+' ')+when(A.next).slice(-5);
+function sync(){const s=$('sync');if(!A)return;const late=lateNow(), next=nextAt();
  s.setAttribute('aria-live',A.live?'off':'polite');
  if(A.live){s.textContent='Live price '+clock(A.live)+(late?' · trades checked until '+when(A.until).slice(-5)+', next check is late':' · next trade check '+next);s.className='live';return}
  s.textContent=late?'The update is late. Prices until '+when(A.until)+'.':(A.status==='ok'?'':'No new data from the price feed. ')+'Prices until '+when(A.until).slice(5)+' · next update '+next;s.className=late||A.status!=='ok'?'warn':''}
