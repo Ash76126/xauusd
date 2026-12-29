@@ -3,7 +3,8 @@
 The rule, the same for both metals: trade only in the direction of GOLD's daily trend (EMA20 against EMA50).
 At every candle close, if price is within 1.5 ATR of the highest high of the last N candles, a buy stop waits at that
 high until the next candle closes (mirrored for sells). No order when ADX14 is already above 35: a move that has run far
-rarely has a good start left. Tight stop, target 5 times the risk, one trade per metal.
+rarely has a good start left. Tight stop, target 5 times the risk, one trade per metal. Once the price is halfway to the
+target, the stop moves to the entry price: hardly any profit is given up for it, and the trade can hardly lose any more.
   Gold    1-hour candles, N = 120, stop 1.5 x ATR14
   Silver  4-hour candles, N = 40,  stop 1.0 x ATR14
 Size: the lots follow the balance, so that a stop costs 3% of equity on gold, 1.5% on silver and half of that on crash sells.
@@ -266,6 +267,14 @@ class Account:
         self.events.append((t // 60, "close", self.deals[-1]))
         self.say(t // 60, f"{title(p)}: closed at {price:.{x['digits']}f} ({why}), result {net:+.2f} USD")
 
+    def protect(self, s, t, best):
+        """Halfway to the target the stop goes to the entry price. It works from the next minute on."""
+        p = self.pos[s]
+        if not p.get("half") and p["side"] * (best - (p["entry"] + p["target"]) / 2) >= 0:
+            p["half"], p["stop"] = t, p["entry"]
+            self.events.append((t // 60, "half", dict(p)))
+            self.say(t // 60, f"{title(p)}: halfway to the T/P, S/L moved to the entry price {p['entry']:.{SPEC[s]['digits']}f}")
+
     def minute(self, s, t, b):
         """One minute of quotes: bid open, high, low, close, ask open, high, low, close. The stop is always counted before the target."""
         bo, bh, bl, bc, ao, ah, al, ac = b
@@ -274,17 +283,21 @@ class Account:
             slip = SLIP * p["entry"]
             if p["side"] > 0:
                 if bl <= p["stop"]:
-                    self.close_trade(s, t, min(bo, p["stop"]) - slip, "S/L")
+                    self.close_trade(s, t, min(bo, p["stop"]) - slip, "S/L at entry" if p.get("half") else "S/L")
                 elif bh >= p["target"]:
                     self.close_trade(s, t, p["target"], "T/P")
+                else:
+                    self.protect(s, t, bh)
             elif ah >= p["stop"]:
-                self.close_trade(s, t, max(ao, p["stop"]) + slip, "trailing S/L" if p.get("trail") and p["stop"] < p["first"] else "S/L")
+                self.close_trade(s, t, max(ao, p["stop"]) + slip, "S/L at entry" if p.get("half") else "trailing S/L" if p.get("trail") and p["stop"] < p["first"] else "S/L")
             elif p.get("trail"):                                     # crash sell: once an hour the stop follows the lowest price
                 p["best"] = min(p["best"], al)
                 if t - p["mark"] >= 60:
                     p["mark"], p["stop"] = t, min(p["stop"], self.px(s, p["best"] + p["trail"]))
             elif al <= p["target"]:
                 self.close_trade(s, t, p["target"], "T/P")
+            else:
+                self.protect(s, t, al)
             return
         o = self.orders.get(s)
         if not o or t > o["until"]:
@@ -668,6 +681,8 @@ def row(q):
     out = dict(ticket=q["ticket"], strategy=title(q), symbol=q["symbol"], type="buy" if q["side"] > 0 else "sell", volume=q["lots"],
                time=stamp_min(q["opened"]), open=q["entry"], sl=q["stop"], tp=q["target"], commission=round(q["fee"], 2), swap=round(q["swap"], 2),
                risk=round(q["risk"], 2))
+    if q.get("half"):
+        out["half"] = stamp_min(q["half"])
     if "closed" in q:
         out.update(closed=stamp_min(q["closed"]), close=round(q["exit"], d), reason=q["why"], profit=round(q["gross"], 2), net=round(q["net"], 2),
                    R=round(q["R"], 2))
@@ -742,6 +757,8 @@ def tell(kind, q):
     if kind == "open":
         goal = f"T/P {q['target']:.{d}f}" if q["target"] else "trailing stop (crash sell)"
         return f"Paper trade opened: {s} {side} {q['lots']:g} lot @ {q['entry']:.{d}f}, S/L {q['stop']:.{d}f}, {goal}, risk ${q['risk']:.0f}"
+    if kind == "half":
+        return f"Paper trade halfway to its T/P: {s} {side} {q['lots']:g} lot. S/L moved to the entry price {q['entry']:.{d}f}, so it can hardly lose any more."
     return f"Paper trade closed: {s} {side} {q['lots']:g} lot, {q['entry']:.{d}f} → {q['exit']:.{d}f}, {q['net']:+.2f} USD ({q['why']})"
 
 
