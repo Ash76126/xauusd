@@ -15,7 +15,7 @@ on for 10 daily closes (two weeks). Same entry and stop, no target: the stop tra
 When the day's loss reaches 6%, everything closes and nothing new opens until the next server day (17:00 New York).
 """
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
@@ -115,6 +115,12 @@ class Candles:
         self.now = (h, l, c) if self.now is None else (max(self.now[0], h), min(self.now[1], l), c)
         self.box = (h, l, c) if self.box is None else (max(self.box[0], h), min(self.box[1], l), c)
         self.bid, self.ask = c - spread / 2, c + spread / 2
+
+    def dump(self):
+        """Everything the page needs to go on with these candles by itself."""
+        out = {k: v for k, v in vars(self).items() if k not in ("r", "high", "low") and not isinstance(v, Average)}
+        out.update({k: vars(v) for k, v in vars(self).items() if isinstance(v, Average)}, high=list(self.high), low=list(self.low))
+        return out
 
     def setup(self, c, side):
         """The waiting order after a candle closed at c, or None."""
@@ -537,8 +543,9 @@ def closes():
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20) as r:
                 x = json.load(r)
-            return {m: [(datetime.fromtimestamp(t, ZoneInfo(zone)).toordinal() - 719163, c) for t, c in zip(x[m]["timestamp"], x[m]["close"]) if c]
-                    for g in MARKETS for m, zone in g.items()}       # the exchange's own calendar day, summer and winter
+            return {m: [((datetime.fromtimestamp(t, ZoneInfo(zone)) + timedelta(hours=6 * (g is MARKETS[0]))).toordinal() - 719163, c)
+                        for t, c in zip(x[m]["timestamp"], x[m]["close"]) if c]
+                    for g in MARKETS for m, zone in g.items()}       # the exchange's own day; for metals it starts at 18:00 New York the evening before
         except (OSError, ValueError, KeyError, TypeError) as err:
             why = f"{type(err).__name__} {err}"
             time.sleep(2 + 4 * k)
@@ -715,7 +722,8 @@ def documents(e, tape, now, status, hourly):
                    positions=[dict(row(p), price=round(e.c[s].bid if p["side"] > 0 else e.c[s].ask, SPEC[s]["digits"]),
                                    profit=round(e.floating(p) - p["swap"], 2)) for s, p in e.pos.items()],
                    state=dict({k: getattr(e, k) for k in KEYS}, pos=e.pos, orders=e.orders, last={s: [c.bid, c.ask] for s, c in e.c.items()},
-                              breadth={d: e.breadth[d] for d in sorted(e.breadth)[-20:]}))
+                              breadth={d: e.breadth[d] for d in sorted(e.breadth)[-20:]}),
+                   seed={s: c.dump() for s, c in e.c.items()})
     history = dict(trades=[row(q) for q in e.deals], deals=e.deals, stats=dict(figures(e.deals, e.curve, e.begin), caps=e.halts),
                    journal=[dict(h=h, t=stamp(h), x=x) for h, x in e.log if h >= e.start][-250:],
                    equity=pack([(h, round(v, 2)) for h, v in e.curve]))
@@ -792,7 +800,7 @@ def run_folder(folder, now=None, **kw):
     a, h, c, new, push = advance_account(tape, account, history, now, True, keep=path("hours.tmp"), **kw)
     if os.path.exists(path("hours.tmp")):
         os.remove(path("hours.tmp"))
-    if not again and not new and a["seen"] == account.get("seen") and a["status"] == account.get("status"):
+    if not again and not new and a["seen"] == account.get("seen") and a["status"] == account.get("status") and "seed" in account:
         print("Nothing new, nothing written.")
         return
     with open(path("tape.csv"), "w" if again == "all" else "a", newline="") as f:
