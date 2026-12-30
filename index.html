@@ -579,7 +579,7 @@ async function fill(ks){for(const iv of ['1m','5m','15m']){await bars(iv,1000,ks
 const FUND={}, FID={XAUUSD:92,XAGUSD:93,WTIUSD:145,BTCUSD:1}, FREST={};
 async function funds(){const P=S&&S.seed&&S.state.paid;if(!P)return;const N=Math.floor(now()/36e5);
  await Promise.all(Object.keys(FID).map(async k=>{const a=(P[k]??S.last)+1, f=FUND[k]??={};if(a>N||f[N]!==undefined||Date.now()<(FREST[k]||0))return;FREST[k]=Date.now()+2e4;
-  try{const j=await get(LT.replace('candles','fundings')+FID[k]+'&resolution=1h&start_timestamp='+a*3600+'&end_timestamp='+N*3600+'&count_back='+(N-a+1));for(const x of j.fundings){const h=x.timestamp/3600, v=Number(x.value);if(Number.isInteger(h)&&h>=a&&h<=N&&Number.isFinite(v))f[h]=x.direction==='long'?v:-v}}catch{FREST[k]=Date.now()+6e4}}))}
+  try{const j=await get(LT.replace('candles','fundings')+FID[k]+'&resolution=1h&start_timestamp='+a*3600+'&end_timestamp='+(N*3600+3599)+'&count_back='+(N-a+1));for(const x of j.fundings){const h=x.timestamp/3600, v=Number(x.value);if(Number.isInteger(h)&&h>=a&&h<=N&&Number.isFinite(v))f[h]=x.direction==='long'?v:-v}}catch{FREST[k]=Date.now()+6e4}}))}
 async function catchUp(){if(!S||!S.seed)return;lost=false;for(const k in FEED)other(k,true);await fill(METALS)}
 async function other(k,all){const F=FEED[k];if(F.busy||Date.now()<F.rest||!S||!S.seed||!KS().includes(k))return;F.busy=true;try{await(all||gap([k])?fill([k]):bars('1m',4,[k]))}finally{F.busy=false}}
 function show(){const tab=document.body.dataset.tab, wide=innerWidth>=1000, n=H&&H.trades?H.trades.length:0;sync();if(A){quotes();trade()}if(tab==='chart'||wide)draw();if(tab==='history'&&seg!=='bt')past();if(n!==seenDeals||tab==='report'){seenDeals=n;report();figs()}}

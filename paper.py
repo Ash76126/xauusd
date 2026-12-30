@@ -986,12 +986,12 @@ def rates(first, last, ask=None):
     """Lighter's real funding: {market: {hour: dollars that a buyer pays the seller at the top of it, for each ounce, barrel or coin}}.
     A market that does not answer is left out; its hours are booked at a later update."""
     out = {}
-    for s, n in FUNDING.items():
+    for s, n in FUNDING.items() if first <= last else ():
         f = {}
         try:
             for a in range(first, last + 1, 400):
                 b = min(a + 399, last)
-                for x in (ask or exchange)(f"fundings?market_id={n}&resolution=1h&start_timestamp={a * 3600}&end_timestamp={b * 3600}&count_back={b - a + 1}", "fundings") or ():
+                for x in (ask or exchange)(f"fundings?market_id={n}&resolution=1h&start_timestamp={a * 3600}&end_timestamp={b * 3600 + 3599}&count_back={b - a + 1}", "fundings") or ():      # to the end of the last hour, or it is left out
                     if first <= x["timestamp"] // 3600 <= last and x["timestamp"] % 3600 == 0:
                         f[x["timestamp"] // 3600] = float(x["value"]) * (1 if x["direction"] == "long" else -1)
         except (OSError, KeyError, TypeError, ValueError) as err:
