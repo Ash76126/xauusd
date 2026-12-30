@@ -22,6 +22,8 @@ if its stop would cost more than the daily loss limit.
 Crash switch, for the metals only: the trend rule is too slow for a sudden fall. While gold's daily trend is still up, sells at the low are allowed
 too once at least 4 of 5 metals AND 4 of 5 stock markets fall together (EMA5 under EMA20 at the daily close, 22:00 UTC). It stays
 on for 10 daily closes (two weeks). Same entry and stop, no target: the stop trails 3 x ATR14 of the 4-hour candles.
+Funding: every hour, weekends too, each open trade pays or gets the real funding of the Lighter exchange for its market. Without that
+data, as in backtests of the years before Lighter, buyers pay a yearly rate instead.
 When the day's loss reaches 6%, everything closes and nothing new opens until the next server day (17:00 New York).
 """
 import math
@@ -190,6 +192,7 @@ class Account:
         self.session, self.halted, self.halts, self.ticket = None, False, 0, 1000
         self.breadth, self.on = {}, False                            # {day: (metals falling, stock markets falling)}, crash switch
         self.told = []                                               # metals whose "no order" note is already in the journal
+        self.fund, self.known, self.paid = None, {}, {}              # real funding, see pay(); without it buyers pay a yearly rate
 
     def money(self, x):
         return x if self.exact else round(x, 2)
@@ -208,6 +211,20 @@ class Account:
 
     def equity(self):
         return self.balance + sum(self.floating(p) for p in self.pos.values())
+
+    def funding(self, fund):
+        """Use real funding from now on: {market: {hour: dollars that a buyer pays the seller for each ounce, barrel or coin}}."""
+        self.fund, self.known = fund, {m: max(f) for m, f in fund.items() if f}
+
+    def pay(self, upto):
+        """At the top of every hour, weekends too, whoever holds a trade pays or gets the funding. Hours that are not known yet are paid later."""
+        for m, top in self.known.items():
+            last, f = min(upto, top), self.fund[m]
+            for h in range(self.paid.get(m, last) + 1, last + 1):
+                for s, p in self.pos.items():
+                    if of(s) == m and p["opened"] < h * 60:
+                        p["swap"] -= p["side"] * p["oz"] * f.get(h, 0.0)
+            self.paid[m] = max(self.paid.get(m, 0), last)
 
     def margin(self):
         return sum(p["oz"] * p["entry"] for p in self.pos.values()) / LEVERAGE
@@ -254,6 +271,8 @@ class Account:
                 return
             end, kind, _, s = min(todo)
             c = self.c[s]
+            if act:
+                self.pay(end - 1)
             if kind < 2:
                 (c.close_box if kind else c.close_day)()
                 if act and kind == 0 and s == "XAUUSD":
@@ -315,7 +334,7 @@ class Account:
 
     def close_trade(self, s, t, price, why):
         p, x = self.pos.pop(s), SPEC[of(s)]
-        price = self.px(s, price)
+        price, p["swap"] = self.px(s, price), self.money(p["swap"])
         fee, gross = -self.money(p["oz"] * x["fee"]), self.money(p["side"] * (price - p["entry"]) * p["oz"])
         self.balance += gross + p["swap"] + fee
         net = gross + p["swap"] + fee + p["fee"]
@@ -376,6 +395,7 @@ class Account:
     # ---- one hour of the market: bars = {symbol: [(minute 0-59, 8 quotes), ...]}
     def hour(self, hr, bars):
         self.advance(hr)
+        self.pay(hr)
         ses = session_of(hr)
         if ses != self.session:
             if self.session is not None:
@@ -383,7 +403,7 @@ class Account:
                 year = datetime.fromtimestamp(hr * 3600, timezone.utc).year
                 rate = (POLICY.get(year, POLICY[max(POLICY)]) + MARKUP) / 100
                 for s, p in self.pos.items():
-                    if p["side"] > 0:
+                    if p["side"] > 0 and self.fund is None:
                         p["swap"] -= self.money(nights * SPEC[of(s)].get("swap", rate) / 365 * self.c[s].close * p["oz"])
             self.session, self.halted = ses, False
             self.day_start = self.equity() if self.c["XAUUSD"].close else self.balance
@@ -879,6 +899,7 @@ START = "2026-12-27T22:00"                                           # server da
 RUNS, RUN_MINUTE = tuple(range(23)), 7                               # UTC hours of the scheduled runs, Monday to Friday
 UA = {"User-Agent": "paper-trader/1.0"}
 LIGHTER = {"WTIUSD": 145, "BTCUSD": 1}                               # oil and Bitcoin come from the Lighter exchange: their numbers there
+FUNDING = {"XAUUSD": 92, "XAGUSD": 93, **LIGHTER}                    # the real hourly funding of all four comes from there too
 LATER = {"WTIUSD": (OIL, 2000), "BTCUSD": (BTC, 2)}                  # markets that were added later: their older candles, in parts of a dollar
 NEWS = {"WTIUSD": "Oil (WTI) joins: gold's rule, oil's own daily trend, half the risk of a gold trade.",
         "XAUUSD.S": "Slow gold joins: breakout of the last 20 trading days, the S/L follows the price, risk 1.5%.",
@@ -948,24 +969,46 @@ def half(sym, price):
     return .01 if sym == "WTIUSD" else round(price * 1e-4, 2)
 
 
+def exchange(path, key):
+    """One answer of Lighter's public server, with a little patience."""
+    why = ""
+    for k in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request("https://mainnet.zklighter.elliot.ai/api/v1/" + path, headers=UA), timeout=20) as r:
+                return json.load(r)[key]
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as err:
+            why = f"{type(err).__name__} {err}"
+            time.sleep(2 + 3 * k)
+    raise TimeoutError("Lighter did not answer: " + why)
+
+
+def rates(first, last, ask=None):
+    """Lighter's real funding: {market: {hour: dollars that a buyer pays the seller at the top of it, for each ounce, barrel or coin}}.
+    A market that does not answer is left out; its hours are booked at a later update."""
+    out = {}
+    for s, n in FUNDING.items():
+        f = {}
+        try:
+            for a in range(first, last + 1, 400):
+                b = min(a + 399, last)
+                for x in (ask or exchange)(f"fundings?market_id={n}&resolution=1h&start_timestamp={a * 3600}&end_timestamp={b * 3600}&count_back={b - a + 1}", "fundings") or ():
+                    if first <= x["timestamp"] // 3600 <= last and x["timestamp"] % 3600 == 0:
+                        f[x["timestamp"] // 3600] = float(x["value"]) * (1 if x["direction"] == "long" else -1)
+        except (OSError, KeyError, TypeError, ValueError) as err:
+            print("FEED: no funding of", s, str(err)[:100])
+            continue
+        if f:
+            out[s] = f
+    return out
+
+
 def lighter(sym, first, last):
     """Oil or Bitcoin as it trades on Lighter: {hour: minute rows}. The candles hold the last price, so half a spread is put on both sides.
     The quotes of an oil futures contract would jump by up to 4% once a month, when the contract changes; Lighter's do not."""
-    out, why = {}, ""
+    out = {}
     for h in range(first, last + 1, 8):
         a, b = h * 3600, min(h + 8, last + 1) * 3600
-        url = f"https://mainnet.zklighter.elliot.ai/api/v1/candles?market_id={LIGHTER[sym]}&resolution=1m&start_timestamp={a}&end_timestamp={b - 1}&count_back={(b - a) // 60}"
-        for k in range(4):
-            try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20) as r:
-                    got = json.load(r)["c"]
-                break
-            except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as err:
-                why = f"{type(err).__name__} {err}"
-                time.sleep(2 + 3 * k)
-        else:
-            raise TimeoutError("Lighter did not answer: " + why)
-        for x in got or ():
+        for x in exchange(f"candles?market_id={LIGHTER[sym]}&resolution=1m&start_timestamp={a}&end_timestamp={b - 1}&count_back={(b - a) // 60}", "c") or ():
             t, p = x["t"] // 60000, [float(x[k]) for k in "ohlc"]
             if a <= t * 60 < b and p[2] > 0:
                 w = half(sym, p[3])
@@ -1183,7 +1226,7 @@ def breadth(now, known, fetch=closes):
 
 
 # ---- the account between two runs
-KEYS = ("balance", "day_start", "session", "halted", "halts", "ticket", "on", "told")
+KEYS = ("balance", "day_start", "session", "halted", "halts", "ticket", "on", "told", "paid")
 
 
 def restore(tape, account, history):
@@ -1351,13 +1394,33 @@ def documents(e, tape, now, status, hourly):
                    crash=dict(on=e.on, need=FALLING, stay=STAY, part=PART, day=stamp(day * 24 + 22) if day else None, now=e.breadth.get(day)),
                    positions=[dict(row(p), price=round(e.c[s].bid if p["side"] > 0 else e.c[s].ask, SPEC[of(s)]["digits"]),
                                    profit=round(e.floating(p) - p["swap"], 2)) for s, p in e.pos.items()],
-                   state=dict({k: getattr(e, k) for k in KEYS}, pos=e.pos, orders=e.orders, last={s: [c.bid, c.ask] for s, c in e.c.items()},
+                   state=dict({k: getattr(e, k) for k in KEYS if k != "paid" or e.fund is not None}, pos=e.pos, orders=e.orders, last={s: [c.bid, c.ask] for s, c in e.c.items()},
                               breadth={d: e.breadth[d] for d in sorted(e.breadth)[-20:]}),
                    seed={s: c.dump() for s, c in e.c.items()})
     history = dict(trades=[row(q) for q in e.deals], deals=e.deals, stats=dict(figures(e.deals, e.curve, e.begin), caps=e.halts),
                    journal=[dict(h=h, t=stamp(h), x=x) for h, x in e.log if h >= e.start][-250:],
                    equity=pack([(h, round(v, 2)) for h, v in e.curve]))
     return account, history, chart
+
+
+def real_funding(e, fund, upto):
+    """The account began with a yearly rate for buyers. Now every trade since its first day gets Lighter's real funding instead, up to this hour."""
+    if not all(max(fund.get(m, {0: 0})) >= upto for m in FUNDING):
+        return False                                                 # Lighter does not answer now: the next update does it
+    dawn = min((h for h in range(upto - 100, upto + 1) if session_of(h) == e.session and trading_hour(h)), default=upto)      # first hour of the present day
+    cost = lambda q, end: -q["side"] * q["oz"] * sum(v for h, v in fund[of(q["symbol"])].items() if q["opened"] < h * 60 <= end)
+    for d in e.deals:
+        was, d["swap"] = d["swap"], e.money(cost(d, d["closed"]))
+        d["net"] += d["swap"] - was
+        d["R"] = d["net"] / (d["oz"] * d["risk_oz"])
+        e.balance += d["swap"] - was
+        e.day_start += cost(d, min(dawn * 60, d["closed"])) - was
+    for p in e.pos.values():
+        was, p["swap"] = p["swap"], cost(p, upto * 60)
+        e.day_start += cost(p, dawn * 60) - was
+    e.paid = {m: upto for m in FUNDING}
+    e.say(upto + 1, "Real funding joins: every open trade pays or gets Lighter's hourly funding, for gold, silver, oil and Bitcoin. It is counted for all trades since the first day.")
+    return True
 
 
 def tell(kind, q):
@@ -1377,7 +1440,7 @@ def tell(kind, q):
     return f"Paper trade closed: {name}{s} {side} {q['lots']:g} lot, {q['entry']:.{d}f} → {q['exit']:.{d}f}, {q['net']:+.2f} USD ({q['why']})"
 
 
-def advance_account(tape, account, history, now, hourly, wait=True, keep=None, others=closes, **kw):
+def advance_account(tape, account, history, now, hourly, wait=True, keep=None, others=closes, fund=rates, **kw):
     """One run: read the new hours, trade them, return the documents, the new hours and the lines for the phone."""
     if account and max(tape) != account["last"]:
         raise ValueError("the price record is not complete")
@@ -1389,6 +1452,12 @@ def advance_account(tape, account, history, now, hourly, wait=True, keep=None, o
     first = max(max(tape), account.get("seen", 0)) + 1
     away = [s for s in LIGHTER if s in SPEC and s not in tape[max(tape)]]   # already missing in the last hour: no more waiting for it
     new, seen, status = collect(first, now, wait=wait, keep=keep, away=away, **kw)
+    past, last = account.get("state") and "paid" not in account["state"], max(tape)
+    if not past:
+        e.paid = {m: e.paid.get(m, last) for m in FUNDING}
+    real = fund(hour_of(START) if past else min(e.paid.values()) + 1, now // 3600)
+    if not past or real_funding(e, real, last):
+        e.funding(real)
     n, fresh = len(e.events), breadth(now, e.breadth, others)
     e.breadth.update(fresh)
     if fresh:                                                        # a day that could only be read later counts from now on
@@ -1437,7 +1506,7 @@ def run_folder(folder, now=None, **kw):
     a, h, c, new, push, filled = advance_account(tape, account, history, now, True, keep=path("hours.tmp"), **kw)
     if os.path.exists(path("hours.tmp")):
         os.remove(path("hours.tmp"))
-    if not again and not new and a["seen"] == account.get("seen") and a["status"] == account.get("status") and "seed" in account and not filled and a["seed"].keys() == account["seed"].keys():
+    if not again and not new and a["seen"] == account.get("seen") and a["status"] == account.get("status") and "seed" in account and not filled and a["seed"].keys() == account["seed"].keys() and a["state"].keys() == account["state"].keys():
         print("Nothing new, nothing written.")
         return
     with open(path("tape.csv"), "w" if again == "all" else "a", newline="") as f:
@@ -1490,7 +1559,7 @@ def run_documents(history_file, saved, out, now=None, **kw):
     if not account.get("state") and history.get("trades"):
         raise ValueError("the saved account has trades but no state")
     a, h, c, new, push, filled = advance_account(tape, account, history, now, False, keep=os.path.join(out, "hours.tmp"), **kw)
-    joined = filled or a["seed"].keys() != account.get("seed", {}).keys()
+    joined = filled or a["seed"].keys() != account.get("seed", {}).keys() or a["state"].keys() != account.get("state", {}).keys()
     write = dict(account=a, history=h, chart=c) if new or again or joined or not account.get("state") else dict(account=a)
     for month in sorted({stamp(x)[:7] for x in [*new, *filled]} | {n[5:] for n in docs if again == "all" and n.startswith("tape-")}):
         hours = [x for x in sorted(tape) if x > stored and stamp(x)[:7] == month]

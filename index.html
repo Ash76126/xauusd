@@ -30,6 +30,10 @@ body[data-tab=trade] #float{display:block}body[data-tab=trade] #title{font-size:
 .demo{font-size:13px;font-weight:650;color:var(--demo);background:var(--demobg);padding:3px 9px;border-radius:4px;margin-left:auto;white-space:nowrap}
 #sync{padding:2px 16px 6px;font-size:13px;color:var(--soft);background:var(--bg)}
 #sync.warn{color:var(--demo)}
+.line{display:flex;align-items:center;background:var(--bg)}#sync{flex:1}
+#golive{position:relative;flex:none;margin:0 16px 4px 0;padding:3px 10px;font-size:13px;font-weight:600;line-height:1.5;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;text-decoration:none;white-space:nowrap}
+#golive::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--live)}#golive::after{content:"";position:absolute;inset:-9px}
+#golive[hidden]{display:none}
 #sync.live::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--live)}
 .hit{grid-column:1/-1;grid-row:3;margin-top:3px;font-size:14px;color:var(--demo)}
 main{overflow:hidden}
@@ -146,7 +150,7 @@ summary .path,summary .when,summary .away,summary .pl,.now .pl{grid-area:auto}.h
 </head>
 <body data-tab="quotes">
 <claude-header><div class="ttl"><h1 id="title">Home</h1><strong id="float"></strong></div><span class="demo">PAPER · no real money</span></claude-header>
-<p id="sync" role="status">Loading data…</p>
+<div class="line"><p id="sync" role="status">Loading data…</p><a id="golive" href="https://ash76126.github.io/xauusd/" target="_blank" rel="noopener" aria-label="Open the live page, prices every second" hidden>Live ↗</a></div>
 <main>
 <section id="quotes" aria-label="Home">
   <div class="card" id="card"></div>
@@ -180,7 +184,7 @@ summary .path,summary .when,summary .away,summary .pl,.now .pl{grid-area:auto}.h
   <div><h2>Other lot sizes on $3,600</h2><p>The same trades, sized differently. One year each, 195 starting months.</p><table id="sizes"></table><p class="soft">Only about 3 trades in 10 win. The longest row without a win was 24 trades on gold and 31 on oil. That is why heavy lots empty a small account even when the rules are good.</p></div>
   <div class="plan"><h2>The rules</h2><div id="plans"></div></div>
   <div><h2>Lots in this account</h2><p id="lots"></p></div>
-  <div><h2>Costs taken from every trade</h2><p>Spread: the real bid and ask of the price feed. Commission: $7 per lot, opening and closing together. Slippage: 0.005% of the price on every stop order and stop. Swap: buys held overnight pay the US rate + 2.5% a year (Bitcoin 10.5%), three nights on Wednesday. Leverage 1:100.</p></div>
+  <div><h2>Costs taken from every trade</h2><p>Spread: the real bid and ask of the price feed. Commission: $7 per lot, opening and closing together. Slippage: 0.005% of the price on every stop order and stop. Funding: every hour the real rate of the Lighter exchange for gold, silver, oil and Bitcoin. Mostly buyers pay it and sellers get it. The backtest counts a yearly rate for buyers instead, the US rate + 2.5% (Bitcoin 10.5%), because Lighter's rates only go back to 2025. Leverage 1:100.</p></div>
   <div><h2>How it runs</h2><p>The account updates by itself <span id="pace">every hour </span>on market days. Each update reads every quote since the last one, minute by minute, so no move is missed: a trade is booked at the time and price that really triggered it, and shows up here with the next update. Gold and silver use real bid and ask quotes (Dukascopy), oil and Bitcoin use the price on the Lighter exchange. The rules stay fixed and past trades are never removed.</p><p id="lv" hidden style="margin-top:8px">While this page is open, it reads the gold and silver price every second (from biquote.io, an MT5 feed) and oil and Bitcoin every few seconds (from Lighter), and applies the rules by itself. One-minute candles make sure that no touch of a level is missed. So a trade shows up the moment it happens, and when you open the page it first catches up on every minute since the last saved check. GitHub saves the account every few hours from the full quotes; saved numbers can differ from the live ones by a few cents.</p></div>
   <div class="end"><p>This is paper trading only. No broker is connected and this is not investment advice. MetaTrader 5 is software by MetaQuotes; this page is not connected to it, only the layout is similar.</p></div>
 </section>
@@ -230,6 +234,9 @@ const setup=(c,x,side)=>{const r=RULE[c.sym];
  const level=side>0?Math.max(...c.high):Math.min(...c.low);if(Math.abs(x-level)>=NEAR*c.atr.value)return null;
  return {side,level,stop:level-side*RULE[c.sym].stop*c.atr.value,away:Math.abs(x-level)}};
 // money
+// real funding {market: {hour: what a buyer pays for each ounce, barrel or coin}}: at the top of every hour, unknown hours later
+const funding=(e,F)=>{e.fund=F;e.known={};for(const m in F){const k=Object.keys(F[m]).map(Number);if(k.length)e.known[m]=Math.max(...k)}};
+const pay=(e,upto)=>{if(!e.paid||!e.fund)return;for(const m in e.known){const last=Math.min(upto,e.known[m]);for(let h=(e.paid[m]??last)+1;h<=last;h++)for(const s in e.pos){const p=e.pos[s];if(of(s)===m&&p.opened<h*60)p.swap-=p.side*p.oz*(e.fund[m][h]??0)}e.paid[m]=Math.max(e.paid[m]??0,last)}};
 const floating=(e,p,bid,ask)=>p.side*((p.side>0?(bid??e.c[p.symbol].bid):(ask??e.c[p.symbol].ask))-p.entry)*p.oz+p.swap;
 const equity=e=>Object.values(e.pos).reduce((a,p)=>a+floating(e,p),e.balance), margin=e=>Object.values(e.pos).reduce((a,p)=>a+p.oz*p.entry,0)/LEV;
 // crash switch
@@ -247,7 +254,7 @@ const place=(e,s,end,z)=>{const old=e.orders[s], told=e.told.includes(s);delete 
  e.orders[s]={symbol:s,side,lots,level,stop,until:(end+r.hours+(r.hours===24&&(fd(end,24)+3)%7===4?48:0))*60,trail,target:trail?null:px(s,level*(1+side*SLIP)+side*(r.reward||REWARD)*per)};if(r.days)e.orders[s].expire=(end+24*r.days)*60;
  if(r.kind!=='slow'&&(!old||old.side!==side||old.level!==level))say(e,end,`${name}: ${side>0?'buy':'sell'} stop ${lots} ${of(s)} waiting at ${fix(s,level)}, S/L ${fix(s,stop)}`)};
 const advance=(e,hr,act=true)=>{for(;;){let b=null;has(e).forEach((s,i)=>{const d=due(e.c[s]);if(d&&d[0]<=hr&&(!b||d[0]<b[0]||(d[0]===b[0]&&(d[1]<b[1]||(d[1]===b[1]&&i<b[2])))))b=[d[0],d[1],i,s]});if(!b)return;
- const [end,kind,,s]=b, c=e.c[s];
+ const [end,kind,,s]=b, c=e.c[s];if(act)pay(e,end-1);
  if(kind<2){(kind?closeBox:closeDay)(c);if(act&&kind===0&&s==='XAUUSD')flip(e,end);continue}
  const x=closeCandle(c);let z=setup(c,x,trend(e,s));
  if(e.on&&c.wide.value&&!RULE[s].own){const y=setup(c,x,-1);if(y&&(!z||y.away<z.away))z={...y,trail:TRAIL*c.wide.value}}
@@ -257,7 +264,7 @@ const openTrade=(e,s,t,o,entry)=>{const x=SPEC[of(s)], side=o.side;entry=px(s,en
  const p=e.pos[s]={ticket:e.ticket,symbol:s,side,lots:o.lots,oz,opened:t,entry,stop:o.stop,target:px(s,entry+side*(RULE[s].reward||REWARD)*per),risk_oz:per,risk:money(oz*per),swap:0,fee};
  if(o.trail)Object.assign(p,{target:null,trail:o.trail,best:entry,mark:t,first:o.stop});if(o.expire)p.expire=o.expire;
  say(e,fd(t,60),`${title(p)}: ${side>0?'buy':'sell'} ${o.lots} ${of(s)} at ${fix(s,entry)}, S/L ${fix(s,o.stop)}, ${p.target?'T/P '+fix(s,p.target):'trailing stop'}, risk ${(oz*per).toFixed(2)} USD`)};
-const closeTrade=(e,s,t,price,why)=>{const p=e.pos[s], x=SPEC[of(s)];delete e.pos[s];price=px(s,price);const fee=-money(p.oz*x.fee), gross=money(p.side*(price-p.entry)*p.oz);e.balance+=gross+p.swap+fee;const net=gross+p.swap+fee+p.fee;
+const closeTrade=(e,s,t,price,why)=>{const p=e.pos[s], x=SPEC[of(s)];delete e.pos[s];price=px(s,price);p.swap=money(p.swap);const fee=-money(p.oz*x.fee), gross=money(p.side*(price-p.entry)*p.oz);e.balance+=gross+p.swap+fee;const net=gross+p.swap+fee+p.fee;
  e.deals.push({...p,closed:t,exit:price,why,gross,fee:p.fee+fee,net,R:net/(p.oz*p.risk_oz)});say(e,fd(t,60),`${title(p)}: closed at ${fix(s,price)} (${why}), result ${net>=0?'+':''}${net.toFixed(2)} USD`)};
 const protect=(e,s,t,p,best)=>{if(RULE[s].kind||p.half||p.side*(best-(p.entry+p.target)/2)<0)return;p.half=t;p.stop=p.entry;say(e,fd(t,60),`${title(p)}: halfway to the T/P, S/L moved to the entry price ${fix(s,p.entry)}`)};
 const minute=(e,s,t,[bo,bh,bl,bc,ao,ah,al,ac])=>{const p=e.pos[s];
@@ -278,14 +285,14 @@ const dailyCap=(e,t,b)=>{const floor=e.day_start*(1-CAP/100), worst=s=>b[of(s)]?
  e.halted=true;e.halts++;e.orders={};say(e,fd(t,60),`Daily loss limit of ${CAP}% reached: everything is closed until the next day`);
  for(const s of Object.keys(e.pos)){const p=e.pos[s];closeTrade(e,s,t,worst(s)[p.side>0?0:1]-p.side*SLIP*p.entry,'daily limit')}};
 // one hour of the market in three parts: its start, its minutes {symbol: [bid o h l c, ask o h l c]}, its end
-const begin=(e,hr)=>{advance(e,hr);const ses=session(hr);if(ses===e.session)return;
- if(e.session!=null){const nights={2:3,5:0,6:0}[(e.session+3)%7]??1, rate=((POLICY[new Date(hr*36e5).getUTCFullYear()]??POLICY[2027])+MARKUP)/100;for(const s in e.pos){const p=e.pos[s];if(p.side>0)p.swap-=money(nights*(SPEC[of(s)].swap??rate)/365*e.c[s].close*p.oz)}}
+const begin=(e,hr)=>{advance(e,hr);pay(e,hr);const ses=session(hr);if(ses===e.session)return;
+ if(e.session!=null){const nights={2:3,5:0,6:0}[(e.session+3)%7]??1, rate=((POLICY[new Date(hr*36e5).getUTCFullYear()]??POLICY[2027])+MARKUP)/100;for(const s in e.pos){const p=e.pos[s];if(p.side>0&&!e.paid)p.swap-=money(nights*(SPEC[of(s)].swap??rate)/365*e.c[s].close*p.oz)}}
  e.session=ses;e.halted=false;e.day_start=e.c.XAUUSD.close?equity(e):e.balance};
 const step=(e,t,b)=>{const K=has(e).filter(s=>b[of(s)]);for(const s of K)minute(e,s,t,b[of(s)]);if(Object.keys(e.pos).length)dailyCap(e,t,b);for(const s of K){e.c[s].bid=b[of(s)][3];e.c[s].ask=b[of(s)][7]}};
 const candle=r=>{let h=-1/0, l=1/0, w=0;for(const q of r){h=Math.max(h,(q[1]+q[5])/2);l=Math.min(l,(q[2]+q[6])/2);w+=q[7]-q[3]}const z=r[r.length-1];return [(r[0][0]+r[0][4])/2,h,l,(z[3]+z[7])/2,w/r.length].map(v=>rnd(v,4))};
 const finish=(e,hr,rows)=>{const D={};for(const s of has(e)){const R=rows[of(s)];if(!R||!R.length)continue;const [,h,l,c,w]=D[of(s)]??=candle(R), z=R[R.length-1];add(e.c[s],hr,h,l,c,w);e.c[s].bid=z[3];e.c[s].ask=z[7]}advance(e,hr+1);e.curve.push([hr,equity(e)])};
 // from the saved account and back to what the page shows
-const restore=S=>{const z=S.state, e=JSON.parse(JSON.stringify({begin:S.account.start,start:fd(Date.parse(S.started),36e5)-1,since:S.since||{},lots:S.account.lots,balance:z.balance,day_start:z.day_start,session:z.session,halted:z.halted,halts:z.halts,ticket:z.ticket,on:z.on,told:z.told,pos:z.pos,orders:z.orders,breadth:z.breadth,c:S.seed}));
+const restore=S=>{const z=S.state, e=JSON.parse(JSON.stringify({begin:S.account.start,start:fd(Date.parse(S.started),36e5)-1,since:S.since||{},lots:S.account.lots,balance:z.balance,day_start:z.day_start,session:z.session,halted:z.halted,halts:z.halts,ticket:z.ticket,on:z.on,told:z.told,paid:z.paid||null,pos:z.pos,orders:z.orders,breadth:z.breadth,c:S.seed}));
  for(const s of has(e))if(z.last[s])[e.c[s].bid,e.c[s].ask]=z.last[s];return Object.assign(e,{deals:[],log:[],curve:[]})};
 const iso=t=>new Date(t*6e4).toISOString().slice(0,16)+'Z';
 const row=q=>{const o={ticket:q.ticket,strategy:title(q),symbol:of(q.symbol),type:q.side>0?'buy':'sell',volume:q.lots,time:iso(q.opened),open:q.entry,sl:q.stop,tp:q.target,commission:money(q.fee),swap:money(q.swap),risk:money(q.risk)};if(q.half)o.half=iso(q.half);
@@ -299,9 +306,10 @@ const watch=(e,t)=>{const out=[];for(const b of SYM)for(const s of has(e).filter
 const wayOf=c=>c.trend>0?'up':c.trend<0?'down':'flat';
 const account=(e,S)=>{const eq=equity(e), m=margin(e), g=e.c.XAUUSD;return {...S.account,balance:money(e.balance),equity:money(eq),floating:money(eq-e.balance),margin:money(m),free:money(eq-m),level:m?rnd(100*eq/m,1):null,day_start:money(e.day_start),day_result:money(eq-e.day_start),halted:e.halted,trend:wayOf(g),ema20:money(g.fast.value),ema50:money(g.slow.value),own:Object.fromEntries(has(e).filter(s=>RULE[s].own&&!RULE[s].kind).map(s=>[s,{trend:wayOf(e.c[s]),ema20:money(e.c[s].fast.value),ema50:money(e.c[s].slow.value)}]))}};
 const positions=e=>Object.values(e.pos).map(p=>({...row(p),price:px(p.symbol,p.side>0?e.c[p.symbol].bid:e.c[p.symbol].ask),profit:money(floating(e,p)-p.swap)}));
-return {SYM,SPEC,RULE,of,main,session,restore,begin,step,finish,advance,candle,equity,row,watch,account,positions,iso,rnd,px}})();
+return {SYM,SPEC,RULE,of,main,session,restore,funding,begin,step,finish,advance,candle,equity,row,watch,account,positions,iso,rnd,px}})();
 
 const WEB=!window.claude&&location.protocol.startsWith('http');           // the website version, with a live price
+$('golive').hidden=!window.claude;                                       // a page inside Claude cannot read other sites: it links to the live one
 let A=null, H=null, C=null, sym='XAUUSD', tf='H4', seg='live';
 
 // ---- text: everything that comes from the database is escaped here
@@ -356,8 +364,9 @@ function home(){
 }
 
 // ---- trade
-const row=(t,o={})=>T`<details class="deal" data-id="${t.ticket}"><summary><span><b>${t.symbol},</b> <em class="${t.type==='buy'?'up':'down'}">${t.type} ${num(t.volume)}</em>${tag(t)}</span>${o.closed?T`<span class="when">${when(t.closed)}</span>`:T`<span class="w">${when(t.time)}</span>`}<span class="path">${num(t.open,DIG[t.symbol])} → ${num(o.closed?t.close:t.price,DIG[t.symbol])}</span><span class="w">S/L ${num(t.sl,DIG[t.symbol])}</span><span class="w">Swap ${num(t.swap)}</span><span class="w">${o.closed?t.reason:t.strategy}</span><strong class="pl ${tone(o.closed?t.net:t.profit)}">${num(o.closed?t.net:t.profit)}</strong>${t.hit?T`<span class="hit">${t.hit[0]} reached at ${clock(t.hit[1])} on the live price. The next trade check confirms it.</span>`:''}</summary>
-<dl class="more">${o.closed?[line('Open time',when(t.time)),line('Size',size(t)),line('S/L',num(t.sl,DIG[t.symbol])),line('T/P',goal(t)),t.half?line('S/L moved to entry',when(t.half)):'',line('Closed by',t.reason),line('Profit',sgn(t.profit)),line('Swap',num(t.swap)),line('Commission',num(t.commission)),line('Result against risk',sgn(t.R)+'R'),line('Strategy',t.strategy)]:[line('Open time',when(t.time)),line('Size',size(t)),line('S/L',num(t.sl,DIG[t.symbol])),line('T/P',goal(t)),t.tp==null||slot(t)?'':line(t.half?'S/L moved to entry':'S/L moves to entry at',t.half?when(t.half):num((t.open+t.tp)/2,DIG[t.symbol])),line('Swap',num(t.swap)),line('Commission',num(t.commission)),line('Risk at the start',num(t.risk)+' USD'),line('Strategy',t.strategy)]}${t.ticket?line('Ticket','#'+t.ticket):''}${t.fresh?line('Worked out live','saved at the next check'):''}</dl></details>`;
+const held=o=>(o.closed&&seg==='bt')||!(S&&S.state&&S.state.paid)?'Swap':'Funding';               // the backtest still counts a yearly rate
+const row=(t,o={})=>T`<details class="deal" data-id="${t.ticket}"><summary><span><b>${t.symbol},</b> <em class="${t.type==='buy'?'up':'down'}">${t.type} ${num(t.volume)}</em>${tag(t)}</span>${o.closed?T`<span class="when">${when(t.closed)}</span>`:T`<span class="w">${when(t.time)}</span>`}<span class="path">${num(t.open,DIG[t.symbol])} → ${num(o.closed?t.close:t.price,DIG[t.symbol])}</span><span class="w">S/L ${num(t.sl,DIG[t.symbol])}</span><span class="w">${held(o)} ${num(t.swap)}</span><span class="w">${o.closed?t.reason:t.strategy}</span><strong class="pl ${tone(o.closed?t.net:t.profit)}">${num(o.closed?t.net:t.profit)}</strong>${t.hit?T`<span class="hit">${t.hit[0]} reached at ${clock(t.hit[1])} on the live price. The next trade check confirms it.</span>`:''}</summary>
+<dl class="more">${o.closed?[line('Open time',when(t.time)),line('Size',size(t)),line('S/L',num(t.sl,DIG[t.symbol])),line('T/P',goal(t)),t.half?line('S/L moved to entry',when(t.half)):'',line('Closed by',t.reason),line('Profit',sgn(t.profit)),line(held(o),num(t.swap)),line('Commission',num(t.commission)),line('Result against risk',sgn(t.R)+'R'),line('Strategy',t.strategy)]:[line('Open time',when(t.time)),line('Size',size(t)),line('S/L',num(t.sl,DIG[t.symbol])),line('T/P',goal(t)),t.tp==null||slot(t)?'':line(t.half?'S/L moved to entry':'S/L moves to entry at',t.half?when(t.half):num((t.open+t.tp)/2,DIG[t.symbol])),line(held(o),num(t.swap)),line('Commission',num(t.commission)),line('Risk at the start',num(t.risk)+' USD'),line('Strategy',t.strategy)]}${t.ticket?line('Ticket','#'+t.ticket):''}${t.fresh?line('Worked out live','saved at the next check'):''}</dl></details>`;
 const goal=t=>t.tp==null?slot(t)?'none, S/L follows':'none, trailing stop':num(t.tp,DIG[t.symbol]);
 const keep=(id,t)=>{const open=[...$(id).querySelectorAll('details[open]')].map(d=>d.dataset.id);put(id,t);$(id).querySelectorAll('details').forEach(d=>{if(open.includes(d.dataset.id))d.open=true})};
 const kind=w=>/crash/.test(w.strategy)?'crash sell':w.type;
@@ -380,7 +389,7 @@ function trade(){
 $('more').onclick=()=>{const o=$('extra').hidden;$('extra').hidden=!o;$('more').setAttribute('aria-expanded',o)};
 
 // ---- history
-const total=(r,start)=>{const s=k=>r.reduce((x,t)=>x+t[k],0), p=s('profit'), w=s('swap'), c=s('commission');return T`<dl class="acct">${[line('Profit',sgn(p),tone(p)),line('Swap',num(w)),line('Commission',num(c)),start?line('Deposit',num(start)):'',start?line('Balance',num(start+p+w+c)):'',line('Trades',r.length+(r.length?', '+r.filter(t=>t.net>0).length+' won':''))]}</dl>`};
+const total=(r,start)=>{const s=k=>r.reduce((x,t)=>x+t[k],0), p=s('profit'), w=s('swap'), c=s('commission');return T`<dl class="acct">${[line('Profit',sgn(p),tone(p)),line(held({closed:1}),num(w)),line('Commission',num(c)),start?line('Deposit',num(start)):'',start?line('Balance',num(start+p+w+c)):'',line('Trades',r.length+(r.length?', '+r.filter(t=>t.net>0).length+' won':''))]}</dl>`};
 function past(){
  put('seg',T`${[['live','Live'],['bt','Backtest '+B.last.slice(0,4)],['log','Journal']].map(([k,n])=>T`<button data-seg="${k}" aria-pressed="${seg===k}">${n}</button>`)}`);
  if(seg==='bt'){const r=B.trades.slice().reverse().map((t,i)=>({...t,ticket:''}));put('hist',T`<p class="test">Backtest: these trades were not really taken. They come from running the same rules on past quotes, starting with $3,600 in January, until ${B.last}. On the way the account fell ${B.list.fall}% from its high. 2026 was a very good year for these rules.</p>${total(r,3600)}<h2 class="bar">Closed trades</h2><div>${r.map(t=>row(t,{closed:1}))}</div>`);return}
@@ -533,7 +542,7 @@ function follow(){                                                   // the save
  for(const k of KS()){const {rows,full}=since(k,t0), q=S.quotes[k];if(!full&&FEED[k])continue;K.push(k);hs[k]=[];half[k]=Math.min(HALF[k][1],Math.max(HALF[k][0],(q.ask-q.bid)/2));const w=half[k];if(!full)return null;      // a hole nobody can fill: stay with the saved account
   for(const [t,[o,h,l,c]] of rows)if(t<=T){if(!by.has(t))by.set(t,{});by.get(t)[k]=[o-w,h-w,l-w,c-w,o+w,h+w,l+w,c+w];if(!FEED[k])newest=Math.max(newest,t)}}
  if(market()&&T-newest>6&&T-t0>6)return null;                                                     // no fresh prices
- const e=EN.restore(S), none=()=>Object.fromEntries(K.map(k=>[k,[]]));let hr=null, R=null;const close=()=>{for(const k of K)if(R[k].length)hs[k].push([hr,...EN.candle(R[k]).slice(0,4)])};
+ const e=EN.restore(S);if(e.paid)EN.funding(e,FUND);const none=()=>Object.fromEntries(K.map(k=>[k,[]]));let hr=null, R=null;const close=()=>{for(const k of K)if(R[k].length)hs[k].push([hr,...EN.candle(R[k]).slice(0,4)])};
  for(const t of [...by.keys()].sort((a,b)=>a-b)){const h=Math.floor(t/60);if(h!==hr){if(hr!==null){close();EN.finish(e,hr,R)}EN.begin(e,h);hr=h;R=none()}const b=by.get(t);EN.step(e,t,b);for(const k of K)if(b[k])R[k].push(b[k])}
  if(hr!==null){close();if(hr<HN){EN.finish(e,hr,R);market()?EN.begin(e,HN):EN.advance(e,HN)}}else if(!market())EN.advance(e,HN);
  const a={...S,run:true,account:EN.account(e,S),positions:EN.positions(e),watch:EN.watch(e,T),crash:{...S.crash,on:e.on},quotes:{...S.quotes},live:0}, c={...SC};
@@ -566,12 +575,17 @@ async function quote(){                                               // the new
 async function backup(){await Promise.all([['XAUUSD','XAU'],['XAGUSD','XAG']].map(async([k,x])=>{try{const j=await get('https://api.gold-api.com/price/'+x);if(j.symbol===x)note(k,Number(j.price),Date.parse(j.updatedAt),false)}catch{}}))}
 const gap=ks=>!!(S&&S.seed)&&ks.some(k=>!since(k,(S.last+1)*60).full), hole=()=>lost||gap(METALS);
 async function fill(ks){for(const iv of ['1m','5m','15m']){await bars(iv,1000,ks);if(!gap(ks)||(FEED[ks[0]]&&Date.now()<FEED[ks[0]].rest))return}}
+// Lighter's real funding for the hours that are not in the saved account yet
+const FUND={}, FID={XAUUSD:92,XAGUSD:93,WTIUSD:145,BTCUSD:1}, FREST={};
+async function funds(){const P=S&&S.seed&&S.state.paid;if(!P)return;const N=Math.floor(now()/36e5);
+ await Promise.all(Object.keys(FID).map(async k=>{const a=(P[k]??S.last)+1, f=FUND[k]??={};if(a>N||f[N]!==undefined||Date.now()<(FREST[k]||0))return;FREST[k]=Date.now()+2e4;
+  try{const j=await get(LT.replace('candles','fundings')+FID[k]+'&resolution=1h&start_timestamp='+a*3600+'&end_timestamp='+N*3600+'&count_back='+(N-a+1));for(const x of j.fundings){const h=x.timestamp/3600, v=Number(x.value);if(Number.isInteger(h)&&h>=a&&h<=N&&Number.isFinite(v))f[h]=x.direction==='long'?v:-v}}catch{FREST[k]=Date.now()+6e4}}))}
 async function catchUp(){if(!S||!S.seed)return;lost=false;for(const k in FEED)other(k,true);await fill(METALS)}
 async function other(k,all){const F=FEED[k];if(F.busy||Date.now()<F.rest||!S||!S.seed||!KS().includes(k))return;F.busy=true;try{await(all||gap([k])?fill([k]):bars('1m',4,[k]))}finally{F.busy=false}}
 function show(){const tab=document.body.dataset.tab, wide=innerWidth>=1000, n=H&&H.trades?H.trades.length:0;sync();if(A){quotes();trade()}if(tab==='chart'||wide)draw();if(tab==='history'&&seg!=='bt')past();if(n!==seenDeals||tab==='report'){seenDeals=n;report();figs()}}
 async function pulse(){                                               // runs only while the page is on the screen
- const my=++turn;let k=0;await site();await catchUp();
- for(let n=1;my===turn&&!document.hidden;n++){const on=market();if(on){if(n%2)other(n%4===1?'WTIUSD':'BTCUSD');await quote();if(!fails){if(n%12===0)await bars('1m',6);if(n-k>=200||(n-k>=20&&hole())){k=n;await catchUp()}}}if(my!==turn)return;merge();show();await new Promise(r=>setTimeout(r,on?900:2e4))}}
+ const my=++turn;let k=0;await site();funds();await catchUp();
+ for(let n=1;my===turn&&!document.hidden;n++){const on=market();if(n%10===0)funds();if(on){if(n%2)other(n%4===1?'WTIUSD':'BTCUSD');await quote();if(!fails){if(n%12===0)await bars('1m',6);if(n-k>=200||(n-k>=20&&hole())){k=n;await catchUp()}}}if(my!==turn)return;merge();show();await new Promise(r=>setTimeout(r,on?900:2e4))}}
 
 function all(){sync();if(A){quotes();trade()}past();report();draw();figs()}
 picks();route();all();setInterval(sync,6e4);
