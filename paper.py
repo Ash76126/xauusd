@@ -1,4 +1,4 @@
-"""Paper account for gold, silver, oil and Bitcoin with real MetaTrader 5 lots. No broker, no real money, no orders sent.
+"""Paper account for gold, silver, oil and Bitcoin with real MetaTrader 5 lots. No broker, no real money, no orders sent. Version 14.
 
 The rule, the same for all: trade only in the direction of the daily trend (EMA20 against EMA50). Gold and silver follow
 GOLD's trend, oil follows its own.

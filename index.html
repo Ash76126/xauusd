@@ -35,7 +35,7 @@ body[data-tab=trade] #float{display:block}body[data-tab=trade] #title{font-size:
 #golive::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--live)}#golive::after{content:"";position:absolute;inset:-9px}
 #golive[hidden]{display:none}
 #sync.live::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--live)}
-.hit{grid-column:1/-1;grid-row:3;margin-top:3px;font-size:14px;color:var(--demo)}
+.book{color:var(--up);font-weight:600;white-space:nowrap}.hit{grid-column:1/-1;grid-row:3;margin-top:3px;font-size:14px;color:var(--demo)}
 main{overflow:hidden}
 section{display:none;height:100%;overflow-y:auto}section:focus-visible{outline:0}
 body[data-tab=quotes] #quotes,body[data-tab=trade] #trade,body[data-tab=history] #history,body[data-tab=report] #report{display:block}
@@ -348,6 +348,8 @@ $('quotes').onclick=e=>{const b=e.target.closest('[data-sym]');if(b){sym=b.datas
 // ---- home: what is going on right now. It only shows the account, it decides nothing.
 const METAL={XAUUSD:'gold',XAGUSD:'silver',WTIUSD:'oil',BTCUSD:'Bitcoin'}, size=t=>t.symbol==='BTCUSD'?num(t.volume)+' BTC':num(t.volume*LOT[t.symbol],0)+(t.symbol==='WTIUSD'?' barrels':' oz'), slot=q=>/^(Slow|Quiet) /.test(q.strategy), tag=q=>slot(q)?' '+q.strategy.split(' ')[0].toLowerCase():'', cap=t=>t[0].toUpperCase()+t.slice(1), lateNow=()=>{if(A.run)return false;if(!WEB)return Date.now()-new Date(A.next)>50*6e4;let n=0;for(let t=Date.parse(A.until);t<Date.now()&&n<13;t+=36e5)n+=market(t);return n>12};
 const untilAt=()=>(new Date(A.until).toDateString()===new Date().toDateString()?'':DAY[new Date(A.until).getDay()].slice(0,3)+' ')+when(A.until).slice(-5);
+const unbooked=()=>{if(!WEB||!A||!A.run)return 0;let n=0;for(let t=Date.parse(A.until);t+36e5<=now()&&n<99;t+=36e5)if(inHours(t))n++;return n};      // finished market hours that the saved account does not know yet
+const guess='Estimate, not booked yet';
 const nextAt=()=>(new Date(A.next).toDateString()===new Date().toDateString()?'':DAY[new Date(A.next).getDay()]+' ')+when(A.next).slice(-5);
 const later=w=>!!(A.since&&A.since[w.key||w.symbol]*36e5>Date.now());
 const left=w=>{const q=A.quotes[w.symbol];return Math.max(0,w.type==='buy'?w.level-q.ask:q.bid-w.level)};
@@ -365,7 +367,7 @@ function home(){
 
 // ---- trade
 const held=o=>(o.closed&&seg==='bt')||!(S&&S.state&&S.state.paid)?'Swap':'Funding';               // the backtest still counts a yearly rate
-const row=(t,o={})=>T`<details class="deal" data-id="${t.ticket}"><summary><span><b>${t.symbol},</b> <em class="${t.type==='buy'?'up':'down'}">${t.type} ${num(t.volume)}</em>${tag(t)}</span>${o.closed?T`<span class="when">${when(t.closed)}</span>`:T`<span class="w">${when(t.time)}</span>`}<span class="path">${num(t.open,DIG[t.symbol])} → ${num(o.closed?t.close:t.price,DIG[t.symbol])}</span><span class="w">S/L ${num(t.sl,DIG[t.symbol])}</span><span class="w">${held(o)} ${num(t.swap)}</span><span class="w">${o.closed?t.reason:t.strategy}</span><strong class="pl ${tone(o.closed?t.net:t.profit)}">${num(o.closed?t.net:t.profit)}</strong>${t.hit?T`<span class="hit">${t.hit[0]} reached at ${clock(t.hit[1])} on the live price. The next trade check confirms it.</span>`:''}</summary>
+const row=(t,o={})=>T`<details class="deal" data-id="${t.ticket}"><summary><span><b>${t.symbol},</b> <em class="${t.type==='buy'?'up':'down'}">${t.type} ${num(t.volume)}</em>${tag(t)}</span>${o.closed?T`<span class="when">${when(t.closed)}</span>`:T`<span class="w">${when(t.time)}</span>`}<span class="path">${num(t.open,DIG[t.symbol])} → ${num(o.closed?t.close:t.price,DIG[t.symbol])}</span><span class="w">S/L ${num(t.sl,DIG[t.symbol])}</span><span class="w">${held(o)} ${num(t.swap)}</span><span class="w">${o.closed?t.reason:t.strategy}</span><strong class="pl ${tone(o.closed?t.net:t.profit)}">${num(o.closed?t.net:t.profit)}</strong>${t.hit?T`<span class="hit">${t.hit[0]} reached at ${clock(t.hit[1])} on the live price. The next trade check confirms it.</span>`:''}${t.fresh&&o.closed?T`<span class="hit">${guess}</span>`:''}</summary>
 <dl class="more">${o.closed?[line('Open time',when(t.time)),line('Size',size(t)),line('S/L',num(t.sl,DIG[t.symbol])),line('T/P',goal(t)),t.half?line('S/L moved to entry',when(t.half)):'',line('Closed by',t.reason),line('Profit',sgn(t.profit)),line(held(o),num(t.swap)),line('Commission',num(t.commission)),line('Result against risk',sgn(t.R)+'R'),line('Strategy',t.strategy)]:[line('Open time',when(t.time)),line('Size',size(t)),line('S/L',num(t.sl,DIG[t.symbol])),line('T/P',goal(t)),t.tp==null||slot(t)?'':line(t.half?'S/L moved to entry':'S/L moves to entry at',t.half?when(t.half):num((t.open+t.tp)/2,DIG[t.symbol])),line(held(o),num(t.swap)),line('Commission',num(t.commission)),line('Risk at the start',num(t.risk)+' USD'),line('Strategy',t.strategy)]}${t.ticket?line('Ticket','#'+t.ticket):''}${t.fresh?line('Worked out live','saved at the next check'):''}</dl></details>`;
 const goal=t=>t.tp==null?slot(t)?'none, S/L follows':'none, trailing stop':num(t.tp,DIG[t.symbol]);
 const keep=(id,t)=>{const open=[...$(id).querySelectorAll('details[open]')].map(d=>d.dataset.id);put(id,t);$(id).querySelectorAll('details').forEach(d=>{if(open.includes(d.dataset.id))d.open=true})};
@@ -395,7 +397,7 @@ function past(){
  if(seg==='bt'){const r=B.trades.slice().reverse().map((t,i)=>({...t,ticket:''}));put('hist',T`<p class="test">Backtest: these trades were not really taken. They come from running the same rules on past quotes, starting with $3,600 in January, until ${B.last}. On the way the account fell ${B.list.fall}% from its high. 2026 was a very good year for these rules.</p>${total(r,3600)}<h2 class="bar">Closed trades</h2><div>${r.map(t=>row(t,{closed:1}))}</div>`);return}
  if(!H)return put('hist',T`<p class="note">Loading data…</p>`);
  if(seg==='log'){const j=H.journal.slice().reverse();put('hist',j.length?T`<ol class="log">${j.map(l=>T`<li><time>${when(l.t)}</time>${l.x}</li>`)}</ol>`:T`<p class="note">The journal is still empty. Every entry, stop, skipped signal and loss limit will be written here with its time.</p>`);return}
- const r=H.trades.slice().reverse();keep('hist',T`${total(r,A?A.account.start:3600)}<h2 class="bar">Closed trades</h2>${r.length?r.map(t=>row(t,{closed:1})):T`<p class="note">No trade has closed yet. To see what trades look like, open Backtest above.</p>`}`);
+ const r=H.trades.slice().reverse(), late=unbooked()>1;keep('hist',T`${late?T`<p class="note amber">GitHub has booked trades until ${untilAt()}. What came later is an estimate. <a class="book" href="https://github.com/Ash76126/xauusd/actions/workflows/update.yml" target="_blank" rel="noopener">Book now ↗</a> (press Run workflow there)</p>`:''}${total(r,A?A.account.start:3600)}<h2 class="bar">Closed trades</h2>${r.length?r.map(t=>row(t,{closed:1})):T`<p class="note">No trade has closed yet. To see what trades look like, open Backtest above.</p>`}`);
 }
 $('seg').onclick=e=>{const b=e.target.closest('[data-seg]');if(b){seg=b.dataset.seg;past()}};
 
@@ -507,7 +509,7 @@ cv.onkeydown=e=>{const m={ArrowLeft:-3,ArrowRight:3}[e.key];if(m){const v=clampE
 // ---- data
 function sync(){const s=$('sync');if(!A)return;const late=lateNow(), next=nextAt();
  s.setAttribute('aria-live',A.live?'off':'polite');
- if(WEB){s.textContent=A.run&&A.live?'Live '+clock(A.live)+' · every second':(A.live?'Live '+clock(A.live)+' · t':'T')+'rades checked until '+untilAt();s.className=late?'warn':A.live?'live':'';return}
+ if(WEB){s.textContent=A.run&&A.live?'Live '+clock(A.live)+' · every second'+(unbooked()>1?' · booked until '+untilAt():''):(A.live?'Live '+clock(A.live)+' · t':'T')+'rades checked until '+untilAt();s.className=late?'warn':A.live?'live':'';return}
  s.textContent=late?'The update is late. Prices until '+when(A.until)+'.':(A.status==='ok'?'':'No new data from the price feed. ')+'Prices until '+when(A.until).slice(5)+' · next update '+next;s.className=late||A.status!=='ok'?'warn':''}
 
 // ---- live, only on the website: a page inside Claude cannot read other sites. The page gets every minute since the last saved check and every new
